@@ -40,6 +40,9 @@ btk_karaoke_config.lua
 tools/lyrics_*.txt
 design/
 
+# Scratch space: test runs and listening comparisons
+scratch/
+
 # Dated archive folders
 old/
 versions/

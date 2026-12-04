@@ -12,7 +12,7 @@ Click either image to watch the video.
 
 ## What it does
 
-- **Separates the vocals** from the original track with an ensemble of two models (MelBand Roformer and Demucs htdemucs_ft), averaged.
+- **Separates the vocals** from the original track with an ensemble of two models, averaged: MelBand Roformer and Demucs htdemucs_ft by default, or two MelBand Roformers with `--ensemble roformer`.
 - **Aligns the lyrics to the vocals** with WhisperX, then converts the result into an `.ass` subtitle file with per-syllable karaoke timing.
 - **Makes the human timing pass fast.** A browser tool lets you tap along to the song, one key press per syllable, and exports corrected timing. A finished track takes about ten minutes instead of the 90 to 120 a manual pass in Aegisub used to take. An export check catches structural problems (lines parked on a placeholder time, lines out of order, lines too short) before the file goes any further.
 - **Lays out the lyrics** with an Aegisub macro: a seven-line scrolling stack with the active line in the middle, section labels from the lyric sheet's `[Verse]` / `[Chorus]` headers, countdowns through instrumental breaks and the outro, a separate zone for background vocals, and cue dots before each entry.

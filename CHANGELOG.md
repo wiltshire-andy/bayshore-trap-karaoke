@@ -5,6 +5,27 @@ tag (`v1.0.0`, ...). The Aegisub macro and the tap tool also carry their own
 version stamps, listed under each release, so an installed copy can be matched
 to the release it came from.
 
+## [Unreleased]
+
+### Added
+
+- **A second stem-separation ensemble, opt-in:** `--ensemble roformer` on
+  `run_stems.py` and `run_pipeline.py` averages two MelBand Roformers (Inst v2
+  and Kim's vocal model) in place of a MelBand Roformer and Demucs
+  htdemucs_ft. It runs faster, and in listening tests it sounded as good as or
+  better than the default on the tracks tried. Both models run at
+  audio-separator's own default settings, so `--preset` and `--denoise` do
+  not apply to it. The default, `--ensemble legacy`, is unchanged.
+- `run_stems.py` records the ensemble it used in the track's notes in the
+  track database, as a tag like `[stems: roformer, 2026-12-03]` after any
+  notes already there.
+
+### Upgrading
+
+- Nothing to do: without the flag, step 1 runs exactly as before. The first
+  `--ensemble roformer` run downloads Kim's model (several hundred MB) into
+  the model folder set in `config.toml`.
+
 ## [1.1.0] - 2026-10-31
 
 Larger, tighter lyrics, and a style check that names any style that has

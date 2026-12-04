@@ -4,9 +4,19 @@
 run_stems.py
 
 Step 1. Separates a full track into vocal and instrumental stems with an
-ensemble of two models, averaged sample by sample:
-  - MelBand Roformer Inst v2  (via audio-separator)
-  - htdemucs_ft               (via demucs)
+ensemble of two models, averaged sample by sample. There are two ensembles,
+chosen with --ensemble:
+
+  legacy (the default)
+    - MelBand Roformer Inst v2               (via audio-separator)
+    - htdemucs_ft                            (via demucs)
+
+  roformer
+    - MelBand Roformer Inst v2               (via audio-separator)
+    - MelBand Roformer, Kim's vocal model    (via audio-separator)
+    No Demucs, so it runs faster. Both models run at audio-separator's own
+    default settings, which is how the ensemble was chosen by listening;
+    --preset and --denoise do not apply to it.
 
 Run it with the stems virtual environment's Python; run_pipeline.py does
 that for you. Both models run on the GPU when PyTorch has CUDA. Check that it
@@ -26,21 +36,30 @@ Usage:
 Options:
     --preset normal|aggressive   Separation aggressiveness (default: normal)
     --denoise                    Enable denoising on Roformer output (default: off)
+    --ensemble legacy|roformer   Which ensemble to run (default: legacy)
     --dry-run                    Print config without running
 
 A note on the presets: they were set to approximate a separation made in UVR
 (Ultimate Vocal Remover), whose "segment size" and "overlap" settings mean
 different things for MDX-Net and Roformer models. Treat them as best-effort
-mappings, and judge any change by listening.
+mappings, and judge any change by listening. They apply to the legacy
+ensemble only.
+
+The ensemble used is printed in the run header and recorded in the track's
+notes in the track database, as a tag like [stems: roformer, 2026-12-03]
+appended to any notes already there (an earlier stems tag is replaced).
 
 Example:
     python run_stems.py jimi-hendrix_purple-haze
     python run_stems.py jimi-hendrix_purple-haze --preset aggressive --denoise
+    python run_stems.py jimi-hendrix_purple-haze --ensemble roformer
     python run_stems.py jimi-hendrix_purple-haze --dry-run
 """
 
+import re
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
 
 from paths import MODEL_DIR, get_track_path, get_track_dir
@@ -50,11 +69,14 @@ import soundfile as sf
 import torch
 
 
-# ── Model ─────────────────────────────────────────────────────────────────────
-# audio-separator downloads this into MODEL_DIR (config.toml, [models]) the
-# first time it is used, and reuses the file after that.
+# ── Models ────────────────────────────────────────────────────────────────────
+# audio-separator downloads these into MODEL_DIR (config.toml, [models]) the
+# first time each is used, and reuses the files after that.
 
-ROFORMER_MODEL = "melband_roformer_inst_v2.ckpt"
+ROFORMER_MODEL = "melband_roformer_inst_v2.ckpt"   # both ensembles
+KIM_MODEL      = "vocals_mel_band_roformer.ckpt"   # roformer ensemble only
+
+ENSEMBLES = ("legacy", "roformer")
 
 
 # ── Presets ───────────────────────────────────────────────────────────────────
@@ -131,13 +153,15 @@ def average_stems(stem_a: np.ndarray, stem_b: np.ndarray) -> np.ndarray:
 def parse_args(argv: list) -> tuple:
     """Minimal parser for the options in the module docstring."""
     if len(argv) < 2:
-        print("Usage: python run_stems.py <track_id> [--preset normal|aggressive] [--denoise] [--dry-run]")
+        print("Usage: python run_stems.py <track_id> [--preset normal|aggressive] [--denoise] "
+              "[--ensemble legacy|roformer] [--dry-run]")
         sys.exit(1)
 
     track_id = argv[1]
-    preset  = "normal"
-    denoise = False
-    dry_run = False
+    preset   = "normal"
+    denoise  = False
+    ensemble = "legacy"
+    dry_run  = False
 
     i = 2
     while i < len(argv):
@@ -150,6 +174,12 @@ def parse_args(argv: list) -> tuple:
         elif argv[i] == "--denoise":
             denoise = True
             i += 1
+        elif argv[i] == "--ensemble" and i + 1 < len(argv):
+            ensemble = argv[i + 1]
+            i += 2
+        elif argv[i].startswith("--ensemble="):
+            ensemble = argv[i].split("=", 1)[1]
+            i += 1
         elif argv[i] == "--dry-run":
             dry_run = True
             i += 1
@@ -157,55 +187,96 @@ def parse_args(argv: list) -> tuple:
             print(f"Unknown argument: {argv[i]}")
             sys.exit(1)
 
-    return track_id, preset, denoise, dry_run
+    if ensemble not in ENSEMBLES:
+        print(f"ERROR: Unknown ensemble '{ensemble}'. Choose: {list(ENSEMBLES)}")
+        sys.exit(1)
+
+    return track_id, preset, denoise, ensemble, dry_run
+
+
+# Matches an earlier stems tag in the track's notes, with the space before it.
+STEMS_TAG = re.compile(r"\s*\[stems: [^\]]*\]")
+
+
+def record_ensemble(track_id: str, ensemble: str) -> None:
+    """
+    Tag the track's notes in the track database with the ensemble just used,
+    as "[stems: <ensemble>, <date>]". The tag is appended to the notes already
+    there and replaces any earlier stems tag, so hand-written notes survive.
+    A track the database does not know is skipped, and a database error only
+    prints a warning: the stems are already written by then.
+    """
+    try:
+        import track_db
+        record = track_db.get_track(track_id)
+        if record is None:
+            print(f"  Note: {track_id} is not in the track database; ensemble not recorded.")
+            return
+        notes = STEMS_TAG.sub("", record.get("notes") or "").strip()
+        tag = f"[stems: {ensemble}, {date.today().isoformat()}]"
+        track_db.upsert_track(track_id, notes=f"{notes} {tag}".strip())
+        print(f"  Recorded in the track database's notes: {tag}")
+    except Exception as e:
+        print(f"  WARNING: could not record the ensemble in the track database: {e}")
 
 
 # ── Roformer separation (audio-separator) ─────────────────────────────────────
 
-def run_roformer(audio_path: Path, tmp_dir: Path, params: dict, denoise: bool) -> tuple[Path, Path]:
+def run_roformer(audio_path: Path, out_dir: Path, model: str,
+                 params: dict | None = None, denoise: bool = False) -> tuple[Path, Path]:
     """
-    Run MelBand Roformer Inst v2 through audio-separator.
-    Returns (vocals_path, instrumental_path), both inside tmp_dir.
+    Run one Roformer model through audio-separator. Returns
+    (vocals_path, other_path), both inside out_dir.
+
+    params and denoise are the legacy ensemble's preset settings, passed as
+    mdx_params as they always have been. With params None (the roformer
+    ensemble) the model runs at audio-separator's own defaults.
     """
     from audio_separator.separator import Separator
 
     print("  Initialising audio-separator...")
-    sep = Separator(
-        output_dir=str(tmp_dir / "roformer"),
+    separator_args = dict(
+        output_dir=str(out_dir),
         model_file_dir=str(MODEL_DIR),
         output_format="WAV",
         output_bitrate=None,
         normalization_threshold=0.9,
+    )
+    if params is not None:
         # Unconfirmed: audio-separator may read Roformer settings from
         # mdxc_params rather than mdx_params. If so, these are ignored and the
         # Roformer half of the ensemble runs at audio-separator's defaults.
         # Check against the installed version before relying on the presets
         # or --denoise.
-        mdx_params={
+        separator_args["mdx_params"] = {
             "segment_size":    params["chunk_size"] // 441,  # in 441-sample units, i.e. 10 ms at 44.1 kHz
             "overlap":         params["overlap"],
             "batch_size":      params["batch_size"],
             "enable_denoise":  denoise,
-        },
-    )
+        }
+    sep = Separator(**separator_args)
 
-    print(f"  Loading model: {ROFORMER_MODEL} (downloads on first use)")
-    sep.load_model(model_filename=ROFORMER_MODEL)
+    print(f"  Loading model: {model} (downloads on first use)")
+    sep.load_model(model_filename=model)
 
-    print(f"  Separating (chunk={params['chunk_size']}, overlap={params['overlap']})...")
-    output_files = sep.separate(str(audio_path))
+    if params is not None:
+        print(f"  Separating (chunk={params['chunk_size']}, overlap={params['overlap']})...")
+    else:
+        print("  Separating (audio-separator's default settings)...")
+    sep.separate(str(audio_path))
 
-    # audio-separator names its outputs like <stem>_(Vocals)_<model>.wav.
-    roformer_out = tmp_dir / "roformer"
-    vox_files  = list(roformer_out.glob("*(Vocals)*.wav"))
-    inst_files = list(roformer_out.glob("*(Instrumental)*.wav"))
+    # audio-separator names its outputs like <stem>_(Vocals)_<model>.wav. The
+    # other stem's label depends on the model ("Instrumental", "Other", ...),
+    # so the other output is whichever file is not the vocals.
+    vox_files   = list(out_dir.glob("*(Vocals)*.wav"))
+    other_files = [f for f in out_dir.glob("*.wav") if f not in vox_files]
 
-    if not vox_files or not inst_files:
-        print(f"  WARNING: Could not find expected output files in {roformer_out}")
-        print(f"  Files found: {list(roformer_out.glob('*.wav'))}")
+    if len(vox_files) != 1 or len(other_files) != 1:
+        print(f"  WARNING: Could not find the expected two output files in {out_dir}")
+        print(f"  Files found: {list(out_dir.glob('*.wav'))}")
         sys.exit(1)
 
-    return vox_files[0], inst_files[0]
+    return vox_files[0], other_files[0]
 
 
 # ── Demucs separation ─────────────────────────────────────────────────────────
@@ -274,7 +345,7 @@ def run_demucs(audio_path: Path, params: dict) -> tuple[np.ndarray, np.ndarray, 
 # ── Main ──────────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
-    track_id, preset, denoise, dry_run = parse_args(sys.argv)
+    track_id, preset, denoise, ensemble, dry_run = parse_args(sys.argv)
 
     audio_path  = get_track_path(track_id, "original.wav")
     vox_out     = get_track_path(track_id, "vox.wav")
@@ -287,11 +358,17 @@ if __name__ == "__main__":
     params = PRESETS[preset]
 
     print(f"\nrun_stems: {track_id}")
-    print(f"  Input:   {audio_path}")
-    print(f"  Preset:  {preset}")
-    print(f"  Denoise: {denoise}")
-    print(f"  Roformer params: {params['roformer']}")
-    print(f"  Demucs params:   {params['demucs']}")
+    print(f"  Input:    {audio_path}")
+    print(f"  Ensemble: {ensemble}")
+    if ensemble == "legacy":
+        print(f"  Preset:  {preset}")
+        print(f"  Denoise: {denoise}")
+        print(f"  Roformer params: {params['roformer']}")
+        print(f"  Demucs params:   {params['demucs']}")
+    else:
+        print(f"  Models:   {ROFORMER_MODEL} + {KIM_MODEL}, at audio-separator's defaults")
+        if preset != "normal" or denoise:
+            print("  NOTE: --preset and --denoise do not apply to the roformer ensemble; ignored.")
     print(f"  Model dir: {MODEL_DIR}")
 
     if dry_run:
@@ -301,26 +378,40 @@ if __name__ == "__main__":
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="run_stems_") as tmp:
         tmp_dir = Path(tmp)
-        print(f"\n[1/4] Running Roformer (MelBand Roformer Inst v2)...")
-        rf_vox, rf_inst = run_roformer(audio_path, tmp_dir, params["roformer"], denoise)
+        if ensemble == "legacy":
+            print(f"\n[1/4] Running Roformer (MelBand Roformer Inst v2)...")
+            rf_vox, rf_inst = run_roformer(audio_path, tmp_dir / "roformer", ROFORMER_MODEL,
+                                           params["roformer"], denoise)
 
-        print(f"\n[2/4] Running Demucs (htdemucs_ft)...")
-        dm_vox_audio, dm_inst_audio, dm_sr = run_demucs(audio_path, params["demucs"])
+            print(f"\n[2/4] Running Demucs (htdemucs_ft)...")
+            b_vox_audio, b_inst_audio, b_sr = run_demucs(audio_path, params["demucs"])
+            b_name = "Demucs"
+        else:
+            print(f"\n[1/4] Running Roformer (MelBand Roformer Inst v2)...")
+            rf_vox, rf_inst = run_roformer(audio_path, tmp_dir / "roformer", ROFORMER_MODEL)
+
+            print(f"\n[2/4] Running Roformer (MelBand Roformer, Kim's vocal model)...")
+            kim_vox, kim_inst = run_roformer(audio_path, tmp_dir / "kim", KIM_MODEL)
+            b_vox_audio,  b_sr = load_wav(kim_vox)
+            b_inst_audio, _    = load_wav(kim_inst)
+            b_name = "Kim"
 
         print(f"\n[3/4] Averaging stems (Avg/Avg ensemble)...")
         rf_vox_audio,  rf_sr  = load_wav(rf_vox)
         rf_inst_audio, _      = load_wav(rf_inst)
 
-        if rf_sr != dm_sr:
-            print(f"WARNING: Sample rate mismatch — Roformer {rf_sr}Hz vs Demucs {dm_sr}Hz")
+        if rf_sr != b_sr:
+            print(f"WARNING: Sample rate mismatch, Roformer {rf_sr}Hz vs {b_name} {b_sr}Hz")
             print("         Stems may not average correctly. Check your audio pipeline.")
 
-        vox_avg  = average_stems(rf_vox_audio,  dm_vox_audio)
-        inst_avg = average_stems(rf_inst_audio, dm_inst_audio)
+        vox_avg  = average_stems(rf_vox_audio,  b_vox_audio)
+        inst_avg = average_stems(rf_inst_audio, b_inst_audio)
 
         print(f"\n[4/4] Writing outputs...")
         save_wav(vox_out,  vox_avg,  rf_sr)
         save_wav(inst_out, inst_avg, rf_sr)
+
+    record_ensemble(track_id, ensemble)
 
     print(f"\nDone.")
     print(f"  Vocal stem:        {vox_out}")

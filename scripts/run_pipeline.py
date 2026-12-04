@@ -18,6 +18,7 @@ Options:
     --from-step N                Resume pipeline from step N (0-7)
     --preset normal|aggressive   Stem separation preset (default: normal)
     --denoise                    Enable Roformer denoising
+    --ensemble legacy|roformer   Stem separation ensemble (default: legacy)
     --trim-start                 Auto-trim leading silence from karaoke video
     --trim-end                   Auto-trim trailing silence from karaoke video
     --trim-end-at <seconds>      Manually trim karaoke video end at timestamp
@@ -35,10 +36,10 @@ a single step, run its script directly.
 
 Pipeline-level flags are routed to whichever step script owns them: the trim,
 bleed, lead-in and overwrite flags above are forwarded verbatim to
-splice_titles.py (step 6), --preset and --denoise to run_stems.py (step 1),
---bg-color to karaoke_render.py (step 5). The trim, bleed and lead-in flags
-accept both `--flag <value>` and `--flag=<value>`; --preset, --bg-color and
---from-step are space-separated only.
+splice_titles.py (step 6), --preset, --denoise and --ensemble to run_stems.py
+(step 1), --bg-color to karaoke_render.py (step 5). The trim, bleed, lead-in
+and ensemble flags accept both `--flag <value>` and `--flag=<value>`; --preset,
+--bg-color and --from-step are space-separated only.
 
 Nothing is trimmed unless you ask for it. Pass --trim-end-at, or --trim-end
 for silence detection, or neither to keep the full render.
@@ -142,6 +143,7 @@ def main():
     # Pipeline-level flags
     preset     = "normal"
     denoise    = False
+    ensemble   = "legacy"
     bg_color   = None
     overwrite  = False
     trim_args  = []
@@ -156,6 +158,12 @@ def main():
             i += 2
         elif arg == "--denoise":
             denoise = True
+            i += 1
+        elif arg == "--ensemble" and i + 1 < len(rest):
+            ensemble = rest[i + 1]
+            i += 2
+        elif arg.startswith("--ensemble="):
+            ensemble = arg.split("=", 1)[1]
             i += 1
         elif arg == "--overwrite":
             overwrite = True
@@ -185,12 +193,17 @@ def main():
             print(f"Unknown argument: {arg}")
             sys.exit(1)
 
+    if ensemble not in ("legacy", "roformer"):
+        print(f"ERROR: Unknown ensemble '{ensemble}'. Choose: legacy, roformer")
+        sys.exit(1)
+
     if from_step > 0:
         print(f"  Resuming from step: {from_step}")
     print(f"\n{'='*60}")
     print(f"  bayshore trap karaoke -- pipeline")
     print(f"  Track: {track_id}")
     print(f"{'='*60}")
+    print(f"  Ensemble:      {ensemble}")
     print(f"  Stems preset:  {preset}")
     print(f"  Denoise:       {denoise}")
     print(f"  BG color:      {bg_color or 'default'}")
@@ -224,7 +237,7 @@ def main():
       track_id=track_id, db_status="lyrics_added")
 
     # Step 1: Stem separation
-    stems_args = [track_id, "--preset", preset]
+    stems_args = [track_id, "--preset", preset, "--ensemble", ensemble]
     if denoise:
         stems_args.append("--denoise")
     run(PYTHON_STEMS, "run_stems.py", stems_args,

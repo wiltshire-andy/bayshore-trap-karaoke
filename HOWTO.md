@@ -63,7 +63,7 @@ C:\venvs\karaoke\Scripts\python.exe -c "import torch; print(torch.__version__, t
 
 Both should end in `True`. If either prints `False` or a version without `+cu128`, reinstall its PyTorch with the command above.
 
-The first stems run downloads the separation model (several hundred MB), and the first WhisperX run downloads its own models.
+The first stems run downloads the separation models (several hundred MB each), and the first WhisperX run downloads its own models.
 
 ## 4. Settings: `config.toml`
 
@@ -75,7 +75,7 @@ Copy `config.example.toml` to `config.toml` in the same folder and edit the copy
 | `[paths] db_path` | The pipeline's progress log, `track_db.json` | beside the tracks folder |
 | `[python] stems` | The stems environment's `python.exe` | the Python running the pipeline, which will fail at step 1 |
 | `[python] karaoke` | The karaoke environment's `python.exe` | the same, failing at step 2 |
-| `[models] model_dir` | Where the separation model is kept | `.cache\audio-separator` in your user folder |
+| `[models] model_dir` | Where the Roformer separation models are kept | `.cache\audio-separator` in your user folder |
 
 A typical file:
 
@@ -160,6 +160,8 @@ Save the file (as UTF-8, which is Notepad's default) and press Enter.
 ### 6.3 Steps 1 to 3, then the tap tool
 
 These run by themselves: vocals are separated from the instrumental (`_vox.wav`, `_inst.wav`), WhisperX lines the lyrics up with the vocals, and the result becomes `_subs.ass`, a first draft with a timing for every syllable. The pipeline then pauses again.
+
+Step 1 can use either of two model ensembles. The default, `legacy`, averages a MelBand Roformer with Demucs. `--ensemble roformer` averages two MelBand Roformers instead: it runs faster, and on the tracks tried so far it sounded as good or better. Choose it when you start the pipeline (`py run_pipeline.py artist_track-name https://youtube.com/watch?v=... --ensemble roformer`) or resume from step 1. The ensemble used is noted in the track's entry in the progress log; `py track_db.py <track_id> --show` prints it.
 
 The draft is good on some tracks and poor on others, especially where lyrics repeat. Either way, you now time it properly by tapping along:
 
@@ -275,6 +277,7 @@ Every file sits in the track's folder as `<track_id>_<suffix>`.
 | a style, or the macro | in Aegisub: open `_subs-timed.ass`, apply the styles, run the macro, save `_subs-final.ass`; then `--from-step 5 --overwrite` |
 | some timing | edit `_subs-timed.ass`, rerun the macro, `--from-step 5 --overwrite` |
 | a splice option | `--from-step 6 --overwrite` with the new option |
+| the stem ensemble | run step 1 alone, `C:\venvs\stems\Scripts\python.exe run_stems.py <track_id> --ensemble roformer`; then `--from-step 5 --overwrite`. Your timing is already done, so steps 2 and 3 can be skipped |
 
 `--overwrite` is there because each of these runs step 6 again, which otherwise refuses to replace an existing `_final.mp4`.
 
