@@ -31,8 +31,10 @@ Lyrics format:
       after a colon in a header is dropped ([Chorus: Artist] becomes Chorus).
     - Lines starting with # are comments and are ignored.
     - Slashes inside a word set its syllables (Bal/en/ci/a/ga) wherever that
-      word appears in the song. They are never shown. syllables.py has the
-      details, and lets you check a track's splits before running anything.
+      word appears in the song. They are never shown. Each one is also added
+      to your word list, so later songs split the word the same way.
+      syllables.py has the details, and lets you check a track's splits before
+      running anything.
 
 Timing model:
     A syllable's on-screen onset is the line start plus the sum of the \\kf
@@ -54,7 +56,7 @@ import sys
 from difflib import SequenceMatcher
 
 from paths import get_track_path
-from syllables import WORD_LIST_PATH, Splitter, load_word_list, read_marks, show
+from syllables import WORD_LIST_PATH, Splitter, load_word_list, read_marks, remember, show
 
 
 # ── Configuration ─────────────────────────────────────────────────────────────
@@ -638,6 +640,7 @@ if __name__ == "__main__":
 
     if marks:
         print(f"  Slashes read as syllable marks: {', '.join(show(k, c) for k, c in marks.items())}")
+        remember(marks)
     if word_list:
         print(f"  Your word list: {len(word_list)} words ({WORD_LIST_PATH})")
 

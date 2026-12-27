@@ -11,6 +11,7 @@ Usage:
     python syllables.py <track_id>            show how the track's words split
     python syllables.py <track_id> --save     add the slashes typed in this
                                               track's lyrics to your word list
+                                              (the pipeline does this itself)
     python syllables.py --words "some words"  try any words
 
     Run it with the karaoke virtual environment's Python, which has pyphen.
@@ -33,7 +34,10 @@ Slashes in _lyr.txt:
 
 syllables.txt holds one word per line, written the same way: Bal/en/ci/a/ga
 to split it, or a plain word (fire) to keep it in one piece. Lines starting
-with # are comments.
+with # are comments. Slashes typed in any track's lyrics are added to it
+automatically: by step 3, and by run_pipeline.py before step 4, for slashes
+typed during the timing pass. To forget a word, delete its line here and take
+its slashes out of _lyr.txt.
 """
 
 import functools
@@ -172,17 +176,38 @@ def load_word_list(path: Path = WORD_LIST_PATH) -> dict:
 
 
 def save_words(marks: dict, path: Path = WORD_LIST_PATH) -> list[str]:
-    """Append marks the word list does not have yet. Returns the lines added."""
-    have  = load_word_list(path)
-    added = [show(k, c) for k, c in marks.items() if have.get(k) != c]
-    if added:
+    """
+    Add marks the word list does not have yet, or has split differently, in
+    which case the word's old line goes. Returns the lines added.
+    """
+    have = load_word_list(path)
+    new  = {k: c for k, c in marks.items() if have.get(k) != c}
+    if new:
         old = path.read_text(encoding="utf-8-sig") if path.exists() else (
             "# Your syllable splits, one word per line: Bal/en/ci/a/ga\n"
             "# A plain word is kept in one piece. A later line wins over an earlier one.\n")
-        if old and not old.endswith("\n"):
-            old += "\n"
-        path.write_text(old + "\n".join(added) + "\n", encoding="utf-8")
-    return added
+
+        def replaced(line):
+            return _key(strip_marks(line.split("#")[0].strip()))[0] in new
+
+        lines = [l for l in old.splitlines() if not replaced(l)]
+        lines += [show(k, c) for k, c in new.items()]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return [show(k, c) for k, c in new.items()]
+
+
+def remember(marks: dict) -> None:
+    """save_words(), reporting what was added. A failed write only warns: the
+    song being worked on has its slashes either way."""
+    try:
+        added = save_words(marks)
+    except OSError as e:
+        print(f"  WARNING: could not update your word list ({e}).")
+        return
+    if added:
+        print(f"  Added to your word list: {', '.join(added)} ({WORD_LIST_PATH})")
+    elif marks:
+        print("  This track's slashes are already in your word list.")
 
 
 # ── Pronouncing dictionary ────────────────────────────────────────────────────
@@ -625,9 +650,9 @@ def main() -> None:
     lines = [read_marks(l, marks) for l in _lyric_lines(lyrics)]
 
     if save:
-        added = save_words(marks)
-        print(f"Added to {WORD_LIST_PATH}: {', '.join(added)}" if added
-              else "Nothing to add: no slashes in this track's lyrics that your list lacks.")
+        remember(marks)
+        if not marks:
+            print("  No slashes in this track's lyrics, so nothing to add.")
         return
 
     s = Splitter(marks, load_word_list())

@@ -22,11 +22,14 @@ to the release it came from.
 - **Slashes in `_lyr.txt` set a word's syllables:** `Bal/en/ci/a/ga` splits
   every "Balenciaga" in the song that way, and `fire/` keeps a word in one
   piece. They are never shown. Type `//` for a real slash between letters.
-- **A personal word list**, `syllables.txt`, beside `track_db.json`, for splits
-  that should carry over from song to song.
+- **A personal word list**, `syllables.txt`, beside `track_db.json`. Every word
+  given slashes in a `_lyr.txt` is added to it automatically, by step 3 and
+  again before step 4, so later songs split it the same way.
 - **`scripts/syllables.py`**, which does the splitting. Run by itself it prints
-  a track's lyrics with their splits, before anything slow has run; with
-  `--save` it adds the track's slashes to your word list.
+  a track's lyrics with their splits, before anything slow has run.
+- **A pause to check the splits.** `run_pipeline.py` prints every lyric line
+  with its syllables after the lyrics pause, and also when started from step
+  1, so a wrong split can be fixed before the slow steps.
 - `data/cmudict.txt`, the CMU Pronouncing Dictionary, with its licence at the
   top of the file.
 

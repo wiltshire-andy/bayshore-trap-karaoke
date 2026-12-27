@@ -154,22 +154,20 @@ The pipeline pauses. Open `<track>_lyr.txt` in the track folder and paste the ly
 - **Background vocals** go on their own line, in parentheses: `(yeah, okay)`. They're shown in their own zone below the main lyrics.
 - **Keep section headers** like `[Verse 1]`, `[Chorus]`, `[Bridge]` on their own lines. They become the section labels on screen. Everything after a colon is dropped, so write `[Final Chorus]`, not `[Chorus: Final]`.
 - **Check the words against what is actually sung.** The tap tool expects one tap per syllable, so a missing or extra word costs you a tap and throws the rest of that line out.
-- **Syllable splits are automatic, and you can overrule them.** Type slashes into a word, `Bal/en/ci/a/ga`, and every "Balenciaga" in the song splits that way. A slash at the end, `fire/`, keeps a word in one piece. The slashes never show on screen. For a real slash between letters, type two: `AC//DC`. See "Checking the syllables" below.
+- **Syllable splits are automatic, and you can overrule them.** Type slashes into a word, `Bal/en/ci/a/ga`, and every "Balenciaga" in the song splits that way. A slash at the end, `fire/`, keeps a word in one piece. The slashes never show on screen. For a real slash between letters, type two: `AC//DC`. You can wait and see which words need it: the splits are shown next.
 - **Lyrics copied from Genius** can contain invisible lookalike letters (a Cyrillic `е` in place of an `e`). They look identical on screen but confuse the syllable splitter and the alignment. If a word behaves oddly later, retype it.
 
 Save the file (as UTF-8, which is Notepad's default) and press Enter.
 
 #### Checking the syllables
 
-Optional, and quick. Before pressing Enter, open a second PowerShell window in `scripts` and print every line with its splits:
+The pipeline then prints every line with its splits and waits, before anything slow runs. If they look right, press Enter. If one is wrong, type slashes into that word in `_lyr.txt`, save, then type `r` and press Enter to see them again.
 
-```powershell
-C:\venvs\karaoke\Scripts\python.exe syllables.py artist_track-name
-```
+Words that aren't in the pronouncing dictionary, mostly slang and names, are split by spelling rules and listed at the end, since those are the likeliest to be wrong. This pause also appears when you start from step 1, but not from any later step.
 
-Words that aren't in the pronouncing dictionary, mostly slang and names, are split by spelling rules and listed at the end, since those are the likeliest to be wrong. Fix any with slashes in `_lyr.txt`.
+**Every word you type slashes into is remembered for later songs.** Step 3 adds it to your own word list, `syllables.txt`, beside `track_db.json`. If you only notice a bad split while tapping, add the slashes to `_lyr.txt` then: the pipeline checks again before step 4 and adds those too (this song still needs the fix in Aegisub, or step 3 run again).
 
-To keep a song's slashes for every later song, add `--save` to the same command. They go into your own word list, `syllables.txt`, beside `track_db.json`. It's a plain text file with one word per line, so you can edit it by hand too. Slashes in a song's lyrics always win over the list.
+The list is a plain text file with one word per line, so you can edit it by hand. Slashes in a song's lyrics always win over it, and typing a different split for a word it already has replaces the old one. To make it forget a word, delete the word's line and take its slashes out of `_lyr.txt`.
 
 ### 6.3 Steps 1 to 3, then the tap tool
 

@@ -4,9 +4,10 @@
 run_pipeline.py
 
 Runs the whole pipeline for one track, step by step, pausing for the two
-manual stages: filling in the lyrics, and the timing pass (tap tool, then
-Aegisub). Steps 1 to 3 run under the virtual-environment interpreters set in
-config.toml; every other step runs under the Python running this script.
+manual stages: the lyrics (filling them in, then checking how the words split
+into syllables), and the timing pass (tap tool, then Aegisub). Steps 1 to 3
+run under the virtual-environment interpreters set in config.toml; every other
+step runs under the Python running this script.
 Each step records its progress in the track database (track_db.py).
 
 Usage:
@@ -47,10 +48,12 @@ for silence detection, or neither to keep the full render.
 Pipeline steps:
     [0] initialize_track.py  create the track folder, download audio, write metadata
     *** PAUSE: fill in _lyr.txt ***
+    *** PAUSE: check the syllable splits (syllables.py; also from step 1) ***
     [1] run_stems.py         stem separation (stems venv)
     [2] run_whisperx.py      transcription and alignment (karaoke venv)
     [3] whisperx_to_ass.py   first .ass, with per-syllable karaoke tags (karaoke venv)
     *** PAUSE: tap tool, export check, Aegisub ***
+        syllables.py --save  add slashes typed since step 3 to your word list
     [4] render_titles.py     title card videos
         check_styles.py      print the styles embedded in _subs-final.ass (advisory)
     [5] karaoke_render.py    karaoke video
@@ -124,6 +127,31 @@ def pause(header, instructions, step_num, from_step, track_id=None, db_status=No
     input()
     if track_id and db_status:
         track_db.upsert_track(track_id, status=db_status)
+
+def check_syllables(track_id, from_step):
+    """Print the lyrics with their syllable splits and wait for Enter.
+
+    Shown before the slow steps, so also when resuming from step 1. Typing
+    anything first prints them again, to check a slash just added to _lyr.txt.
+    If syllables.py fails, its message shows and the prompt still appears, so
+    the problem can be fixed and checked again.
+    """
+    if from_step > 1:
+        print("  Skipping pause: Check the syllables")
+        return
+    while True:
+        print(f"\n{'='*60}")
+        print("  *** MANUAL STEP: Check the syllables ***")
+        print(f"{'='*60}\n", flush=True)
+        subprocess.run([PYTHON_KARAOKE, str(SCRIPTS_DIR / "syllables.py"), track_id])
+        print("""
+      If a split is wrong, type slashes into the word once in _lyr.txt
+      (Bal/en/ci/a/ga), save it, then type r and press Enter to look again.
+      Later songs will split that word the same way.
+
+      Press Enter on its own to carry on...""")
+        if not input().strip():
+            return
 
 # ── MAIN ──────────────────────────────────────────────────────────────────────
 
@@ -232,9 +260,13 @@ def main():
       - BG/backing vocal lines: wrapped in parentheses (like this)
       - Keep Genius-style section headers: [Verse 1], [Chorus], [Bridge] ...
         they become the section labels in the video
+      - Syllables are split automatically and shown next, for you to check
 
       Press Enter when _lyr.txt is complete...""", 0, from_step,
       track_id=track_id, db_status="lyrics_added")
+
+    # Pause: syllable splits. Shown when starting from step 0 or 1.
+    check_syllables(track_id, from_step)
 
     # Step 1: Stem separation
     stems_args = [track_id, "--preset", preset, "--ensemble", ensemble]
@@ -274,6 +306,13 @@ def main():
 
       Press Enter when _subs-final.ass is saved...""", 3, from_step,
       track_id=track_id, db_status="aegisub_complete")
+
+    # Word list: step 3 has already added the slashes it read. This catches any
+    # typed since, for a split noticed while tapping or in Aegisub. Advisory: a
+    # non-zero exit is deliberately ignored.
+    if from_step <= 4:
+        print("\n  [word list] syllables.py --save", flush=True)
+        subprocess.run([PYTHON_KARAOKE, str(SCRIPTS_DIR / "syllables.py"), track_id, "--save"])
 
     # Step 4: Render title cards
     run(PYTHON_DEFAULT, "render_titles.py", [track_id],
