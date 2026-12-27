@@ -19,12 +19,35 @@ to the release it came from.
 - `run_stems.py` records the ensemble it used in the track's notes in the
   track database, as a tag like `[stems: roformer, 2026-12-03]` after any
   notes already there.
+- **Slashes in `_lyr.txt` set a word's syllables:** `Bal/en/ci/a/ga` splits
+  every "Balenciaga" in the song that way, and `fire/` keeps a word in one
+  piece. They are never shown. Type `//` for a real slash between letters.
+- **A personal word list**, `syllables.txt`, beside `track_db.json`, for splits
+  that should carry over from song to song.
+- **`scripts/syllables.py`**, which does the splitting. Run by itself it prints
+  a track's lyrics with their splits, before anything slow has run; with
+  `--save` it adds the track's slashes to your word list.
+- `data/cmudict.txt`, the CMU Pronouncing Dictionary, with its licence at the
+  top of the file.
+
+### Changed
+
+- **Syllable splitting (step 3) goes by pronunciation**, from the CMU
+  dictionary, with spelling rules for words it lacks. It used to rely on
+  hyphenation alone, which left common words such as `about`, `body` and
+  `lucky` whole. Checked against 34 finished songs, lines with every word
+  split into the right number of pieces went from about 80% to about 99%.
+  Step 3 lists the words it had to guess.
 
 ### Upgrading
 
-- Nothing to do: without the flag, step 1 runs exactly as before. The first
-  `--ensemble roformer` run downloads Kim's model (several hundred MB) into
-  the model folder set in `config.toml`.
+- A track part-way through keeps the splits it has. To get the new ones before
+  tapping, run `whisperx_to_ass.py` again and load the new `_subs.ass`.
+- A lyric that already has a slash between two letters (`and/or`) now needs
+  two (`and//or`), or the slash is read as a syllable mark.
+- For the stems: nothing to do. Without the flag, step 1 runs exactly as
+  before. The first `--ensemble roformer` run downloads Kim's model (several
+  hundred MB) into the model folder set in `config.toml`.
 
 ## [1.1.0] - 2026-10-31
 

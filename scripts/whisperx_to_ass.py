@@ -4,9 +4,9 @@
 whisperx_to_ass.py
 
 Step 3. Lines the track's lyrics up with WhisperX's word timestamps and writes
-the first karaoke subtitle file, with a \\kf tag on every syllable. Run it
-with the karaoke virtual environment's Python, which has pyphen;
-run_pipeline.py does that for you.
+the first karaoke subtitle file, with a \\kf tag on every syllable (the splits
+come from syllables.py). Run it with the karaoke virtual environment's Python,
+which has pyphen; run_pipeline.py does that for you.
 
 Usage:
     python whisperx_to_ass.py <track_id>
@@ -30,6 +30,9 @@ Lyrics format:
       are not lyric lines and are never rendered as text themselves. Anything
       after a colon in a header is dropped ([Chorus: Artist] becomes Chorus).
     - Lines starting with # are comments and are ignored.
+    - Slashes inside a word set its syllables (Bal/en/ci/a/ga) wherever that
+      word appears in the song. They are never shown. syllables.py has the
+      details, and lets you check a track's splits before running anything.
 
 Timing model:
     A syllable's on-screen onset is the line start plus the sum of the \\kf
@@ -51,8 +54,7 @@ import sys
 from difflib import SequenceMatcher
 
 from paths import get_track_path
-
-import pyphen
+from syllables import WORD_LIST_PATH, Splitter, load_word_list, read_marks, show
 
 
 # ── Configuration ─────────────────────────────────────────────────────────────
@@ -93,31 +95,6 @@ INTERP_MAX_WORD_DUR = 0.6
 # macro places every row with \pos. Mirrored in check_styles.py and
 # score_timing.py, and marked by the ruler initialize_track.py seeds.
 LONG_LINE_WARN = 44
-
-# Syllabifier language
-SYLLABLE_LANG = 'en_US'
-
-# pyphen is a hyphenation dictionary, not a syllabifier, and its defaults refuse
-# to break off the first or last two characters of a word, so "open", "every"
-# and "ago" come back unsplit.
-#
-# left=1, right=1 gets those and also produces junk: "freaks" comes out as
-# "f|reak|s". right=1 is simply wrong, since a single trailing consonant is
-# never a syllable. left=1 is right only when the first character is a vowel,
-# which is the case it is there for. So: ask for left=1, right=2, then drop any
-# break after the first character of a consonant-initial word. See split_word().
-HYPHENATOR = pyphen.Pyphen(lang=SYLLABLE_LANG, left=1, right=2)
-
-# A leading one-character syllable is kept only for these. Not "y": at the
-# start of a word it is a consonant ("you", "your", "yeah"), and including it
-# produces "Y|ou" and "y|ou're".
-LEADING_VOWELS = set("aeiouAEIOU")
-# The vowel test for the no-vowel merge, where y IS a vowel ("ly", "my").
-VOWELS = set("aeiouyAEIOUY")
-# Never split inside these, which is what produced "re|al|ly". Costs the odd
-# under-split ("create" stays whole), which is harmless; a wrong split cannot
-# be tapped.
-VOWEL_DIGRAPHS = {"ea", "ee", "oo", "ou", "oa", "ai"}
 
 # Section header pattern: a whole line of the form [Anything]. Genius also
 # emits "[Chorus: Artist]"; the part after the colon is dropped.
@@ -168,9 +145,10 @@ def seconds_to_ass(t: float) -> str:
 
 # ── Parsing ───────────────────────────────────────────────────────────────────
 
-def parse_lyrics(path: str) -> list[list]:
+def parse_lyrics(path: str, marks: dict | None = None) -> list[list]:
     """
-    Returns a list of [style, raw_words, section] entries.
+    Returns a list of [style, raw_words, section] entries. Syllable slashes are
+    taken out of the words and, if a marks dict is given, collected in it.
       - Lines wrapped in () → style 'BG'
       - All other non-empty lines → style 'Main'
       - [Section] headers are consumed and attached to the NEXT Main line as its
@@ -196,7 +174,7 @@ def parse_lyrics(path: str) -> list[list]:
             else:
                 style = "Main"
                 text  = line
-            words = text.split()
+            words = read_marks(text, marks if marks is not None else {}).split()
             if words:
                 section = None
                 if style == "Main" and pending_section:
@@ -510,63 +488,7 @@ def split_long_lines(aligned: list) -> list:
 
 # ── ASS output ────────────────────────────────────────────────────────────────
 
-def split_word(word: str) -> list[str]:
-    """
-    Hyphenation points for one word, minus the ones that are not syllables.
-
-    Dropped: a break after the first character unless that character is a
-    vowel, which stops "freaks" becoming "f|reak|s" while still allowing
-    "o|pen" and "a|go"; any break inside a VOWEL_DIGRAPHS pair; and, through
-    right=2 on the hyphenator, any break that would split off a lone trailing
-    consonant. Any fragment left with no vowel is merged into its neighbour.
-    """
-    if len(word) < 2:
-        return [word]
-    keep = [p for p in HYPHENATOR.positions(word)
-            if (p > 1 or word[0] in LEADING_VOWELS) and len(word) - p >= 2
-            and word[p - 1:p + 1].lower() not in VOWEL_DIGRAPHS]
-    syllables, prev = [], 0
-    for p in keep:
-        if p > prev:
-            syllables.append(word[prev:p])
-            prev = p
-    syllables.append(word[prev:])
-    syllables = [s for s in syllables if s]
-
-    # A syllable with no vowel in it is not a syllable. Merge any such fragment
-    # into its neighbour. This is the backstop that catches whatever the
-    # hyphenation patterns offer that the rules above did not anticipate.
-    merged = []
-    for s in syllables:
-        if merged and not any(c in VOWELS for c in s):
-            merged[-1] += s
-        elif merged and not any(c in VOWELS for c in merged[-1]):
-            merged[-1] += s
-        else:
-            merged.append(s)
-    return merged or [word]
-
-
-def syllabify(core: str) -> list[str]:
-    """Split a word core into syllables, keeping any internal hyphens."""
-    parts = core.split('-')
-    syllables = []
-    for pi, part in enumerate(parts):
-        if part == "":
-            # A trailing or doubled hyphen ("Wo-", "weird-") splits to an empty
-            # part. As a syllable it would hold nothing but the word's trailing
-            # space: a stray {\kf1} in the file, an extra invisible syllable to
-            # tap, and a plain-text mismatch ("Wo- ah" for "Wo-ah"). So it emits
-            # nothing, and the hyphen stays on the previous syllable.
-            continue
-        part_syls = split_word(part)
-        if pi < len(parts) - 1:
-            part_syls[-1] = part_syls[-1] + '-'
-        syllables.extend(part_syls)
-    return syllables or [core]
-
-
-def build_ass(aligned: list, output_path: str) -> None:
+def build_ass(aligned: list, output_path: str, splitter: Splitter) -> None:
     """
     Write the ASS file.
 
@@ -619,7 +541,7 @@ def build_ass(aligned: list, output_path: str) -> None:
             lead_str  = stripped[:lead]
             trail_str = stripped[len(stripped) - trail:] if trail else ""
 
-            syllables = syllabify(core)
+            syllables = splitter.split(core)
             if not syllables or not any(syllables):
                 syllables = [stripped]
                 lead_str  = ""
@@ -701,7 +623,10 @@ if __name__ == "__main__":
     print(f"  {len(wx_words)} words with timestamps")
 
     print("Parsing lyrics...")
-    lyric_lines = parse_lyrics(lyrics_path)
+    marks       = {}
+    lyric_lines = parse_lyrics(lyrics_path, marks)
+    word_list   = load_word_list()
+    splitter    = Splitter(marks, word_list)
     main_count = sum(1 for s, _, _ in lyric_lines if s == "Main")
     bg_count   = sum(1 for s, _, _ in lyric_lines if s == "BG")
     sections   = [sec for _, _, sec in lyric_lines if sec]
@@ -710,6 +635,11 @@ if __name__ == "__main__":
         print(f"  {len(sections)} sections: {', '.join(sections)}")
     else:
         print("  No [Section] headers found — the v2 display will show no section gaps.")
+
+    if marks:
+        print(f"  Slashes read as syllable marks: {', '.join(show(k, c) for k, c in marks.items())}")
+    if word_list:
+        print(f"  Your word list: {len(word_list)} words ({WORD_LIST_PATH})")
 
     print("Aligning...")
     aligned = align(lyric_lines, wx_words)
@@ -726,4 +656,7 @@ if __name__ == "__main__":
         print("  All lines within limit.")
 
     print("Writing ASS...")
-    build_ass(aligned, output_ass_path)
+    build_ass(aligned, output_ass_path, splitter)
+    if splitter.guessed:
+        print(f"  Split by spelling rules, not in the dictionary: {', '.join(splitter.guessed.values())}")
+        print("  → To change one, type slashes into it once in _lyr.txt and re-run this step.")

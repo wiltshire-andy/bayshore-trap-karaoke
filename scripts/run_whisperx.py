@@ -37,6 +37,7 @@ import sys
 from pathlib import Path
 
 from paths import get_track_path, get_track_dir
+from syllables import strip_marks
 
 # The whisperx command installed beside the interpreter running this script,
 # i.e. in the same virtual environment; failing that, whatever is on PATH.
@@ -61,9 +62,9 @@ def build_prompt(lyrics_path: Path) -> str:
     line, joined into one space-separated string.
 
     Left out: background-vocal lines (wrapped in parentheses), blank lines,
-    # comment lines and [Section] headers. Asterisks are stripped, so a
-    censored word reaches the prompt as its first letter (s*** becomes s);
-    uncensored lyrics give a better prompt.
+    # comment lines and [Section] headers. Syllable slashes (syllables.py) are
+    taken out. Asterisks are stripped, so a censored word reaches the prompt as
+    its first letter (s*** becomes s); uncensored lyrics give a better prompt.
     """
     lines = []
     with open(lyrics_path, encoding="utf-8-sig") as f:
@@ -73,7 +74,7 @@ def build_prompt(lyrics_path: Path) -> str:
                 continue
             if line.startswith("(") and line.endswith(")"):
                 continue
-            line = re.sub(r'\*+', '', line)
+            line = re.sub(r'\*+', '', strip_marks(line))
             lines.append(line)
     return " ".join(lines)
 

@@ -29,6 +29,7 @@ Clone the repository with GitHub Desktop (**File > Clone repository**), or downl
 scripts/                Python pipeline, one script per step, plus run_pipeline.py
 aegisub/                btk_karaoke_v2.lua (the macro) and btk_styles.ass (the lyric styles)
 tools/tap_timing/       btk_tap.html, the tap-timing tool
+data/                   cmudict.txt, the pronouncing dictionary behind the syllable splits
 config.example.toml     settings template
 docs/                   the flow chart above, as source (pipeline-flow.mmd) and image
 requirements-*.txt      packages for the two virtual environments
@@ -153,9 +154,22 @@ The pipeline pauses. Open `<track>_lyr.txt` in the track folder and paste the ly
 - **Background vocals** go on their own line, in parentheses: `(yeah, okay)`. They're shown in their own zone below the main lyrics.
 - **Keep section headers** like `[Verse 1]`, `[Chorus]`, `[Bridge]` on their own lines. They become the section labels on screen. Everything after a colon is dropped, so write `[Final Chorus]`, not `[Chorus: Final]`.
 - **Check the words against what is actually sung.** The tap tool expects one tap per syllable, so a missing or extra word costs you a tap and throws the rest of that line out.
+- **Syllable splits are automatic, and you can overrule them.** Type slashes into a word, `Bal/en/ci/a/ga`, and every "Balenciaga" in the song splits that way. A slash at the end, `fire/`, keeps a word in one piece. The slashes never show on screen. For a real slash between letters, type two: `AC//DC`. See "Checking the syllables" below.
 - **Lyrics copied from Genius** can contain invisible lookalike letters (a Cyrillic `е` in place of an `e`). They look identical on screen but confuse the syllable splitter and the alignment. If a word behaves oddly later, retype it.
 
 Save the file (as UTF-8, which is Notepad's default) and press Enter.
+
+#### Checking the syllables
+
+Optional, and quick. Before pressing Enter, open a second PowerShell window in `scripts` and print every line with its splits:
+
+```powershell
+C:\venvs\karaoke\Scripts\python.exe syllables.py artist_track-name
+```
+
+Words that aren't in the pronouncing dictionary, mostly slang and names, are split by spelling rules and listed at the end, since those are the likeliest to be wrong. Fix any with slashes in `_lyr.txt`.
+
+To keep a song's slashes for every later song, add `--save` to the same command. They go into your own word list, `syllables.txt`, beside `track_db.json`. It's a plain text file with one word per line, so you can edit it by hand too. Slashes in a song's lyrics always win over the list.
 
 ### 6.3 Steps 1 to 3, then the tap tool
 
@@ -276,6 +290,7 @@ Every file sits in the track's folder as `<track_id>_<suffix>`.
 | the track's details | `--from-step 4 --overwrite` |
 | a style, or the macro | in Aegisub: open `_subs-timed.ass`, apply the styles, run the macro, save `_subs-final.ass`; then `--from-step 5 --overwrite` |
 | some timing | edit `_subs-timed.ass`, rerun the macro, `--from-step 5 --overwrite` |
+| a syllable split, before tapping | type the slashes in `_lyr.txt`, then run step 3 alone, `C:\venvs\karaoke\Scripts\python.exe whisperx_to_ass.py <track_id>`. It overwrites `_subs.ass`, so load that into the tap tool again |
 | a splice option | `--from-step 6 --overwrite` with the new option |
 | the stem ensemble | run step 1 alone, `C:\venvs\stems\Scripts\python.exe run_stems.py <track_id> --ensemble roformer`; then `--from-step 5 --overwrite`. Your timing is already done, so steps 2 and 3 can be skipped |
 
@@ -304,7 +319,8 @@ The colours of the cards are constants at the top of `render_titles.py`; the lyr
 | The macro isn't in the Automation menu, or appears twice | It isn't in the autoload folder, or there's a second copy there. Keep exactly one `btk_karaoke_v2.lua`, and restart Aegisub. |
 | The macro stops with `ABORT ... this file is macro OUTPUT` | It was run on a `_subs-final.ass`. Open `_subs-timed.ass` and run it there. |
 | A lyric line sits on top of the next one | The line is longer than about 49 characters and wrapped. Split it in `_subs-timed.ass` and rerun the macro. |
-| The tap tool shows the wrong number of syllables for a word | Check the word in `_lyr.txt` first, then use `S` and fix the split in Aegisub. |
+| The tap tool shows the wrong number of syllables for a word | Check the word in `_lyr.txt` first. If it's spelled right, set the split with slashes and run step 3 again (section 8), or use `S` and fix it in Aegisub. |
+| `pronouncing dictionary not found` | `data\cmudict.txt` is missing from the repository folder. Get it back from GitHub. |
 | Step 6 refuses: `output already exists` | Add `--overwrite`. |
 | The style check says the styles differ from `btk_styles.ass` | The styles in Aegisub's storage are older than the template, or were changed by hand. Copy Main and BG from `aegisub\btk_styles.ass` into storage again (section 5), apply them to `_subs-timed.ass` and rerun the macro. |
 | The style check warns about the BG stack and the control bar | Expected. A stacked pair of BG lines is rare, and the overlap is accepted. |

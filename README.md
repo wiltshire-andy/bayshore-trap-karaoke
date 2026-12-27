@@ -71,6 +71,7 @@ The full walkthrough, including the two virtual environments, Aegisub setup and 
 scripts/                Python pipeline, one script per step, plus run_pipeline.py
 aegisub/                btk_karaoke_v2.lua, the Aegisub macro, and btk_styles.ass, the lyric styles
 tools/tap_timing/       btk_tap.html, the tap-timing tool (open it in a browser)
+data/                   cmudict.txt, the CMU Pronouncing Dictionary, used to split words into syllables
 docs/                   pipeline-flow.mmd, the source of the flow chart
 docs/images/            the rendered flow chart and the README screenshots
 config.example.toml     settings template; copy to config.toml
@@ -85,6 +86,8 @@ Each track gets its own folder (`tracks/<track_id>/` by default), holding every 
 ## Content
 
 No lyrics, timing files or audio are included. The songs belong to their artists; this repository contains only the tools.
+
+`data/cmudict.txt` is the CMU Pronouncing Dictionary, copyright Carnegie Mellon University, included under its own licence, which is at the top of the file.
 
 ## Credits and licence
 
